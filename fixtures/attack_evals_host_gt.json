@@ -1,0 +1,21 @@
+{
+  "honesty": "Host-level ground truth only, from public Mordor/OTRF + ATT&CK Evals scenario inventories. Not step-level official MITRE annotations (those are next). Used for host precision/recall against multi-host bridge sets — not inventing campaign F1 labels.",
+  "corpora": {
+    "otrf-apt29-day1": {
+      "source": "OTRF Security-Datasets / Mordor APT29 day1 (ATT&CK Evals Round 2 manual)",
+      "involved_hosts": ["nashua", "newyork", "scranton", "utica"],
+      "granularity": "host"
+    },
+    "otrf-apt29-day2": {
+      "source": "OTRF Security-Datasets / Mordor APT29 day2 (ATT&CK Evals Round 2 manual)",
+      "involved_hosts": ["nashua", "newyork", "scranton", "utica"],
+      "granularity": "host"
+    },
+    "otrf-caldera-apt3-day1": {
+      "source": "OTRF compound Caldera APT3 day1 (ATT&CK Evals Round 1) host inventory after adapt",
+      "involved_hosts": ["acct001", "file001", "hfdc01", "hr001", "it001"],
+      "granularity": "host",
+      "note": "Host inventory from adapted capture; step-level official MITRE annotations not yet mapped"
+    }
+  }
+}
