@@ -93,7 +93,11 @@ class CorrelatorConfig:
     force_split_on_shape_gap: bool = True
     # Hub degree bridge bar: None → max(2, fleet_n // 2). High-degree overlap
     # cannot expand into another operator's hosts (lim09 / lim02), with handoff exceptions.
+    # Set to a very large int to effectively disable for ablation.
     hub_degree_bar: Optional[int] = None
+    # Anti-jumpbox: refuse lateral↔lateral glue on a single shared host unless
+    # asymmetric egress handoff. Ablation toggle for mixture separation tests.
+    anti_jumpbox_enabled: bool = True
     # Runtime host identity: alias → canonical (e.g. host-b-dhcp → host-b). Applied
     # after HMAC verify so live/BYO split-brain stitches without adapt-time rewrite.
     host_aliases: Optional[Dict[str, str]] = None
@@ -103,6 +107,16 @@ class CorrelatorConfig:
     # Require lateral/auth co-evidence before expanding exfil-only multi-host camps
     # into other clusters (noise_5k_needle).
     exfil_merge_requires_lateral: bool = True
+    # Time-bound camp-recon-multi mint. When True (default), recon hosts are
+    # partitioned by window_seconds with real (t0,t1). When False, emit the
+    # legacy fleet-wide union with (None,None) — always merge-eligible.
+    recon_multi_time_bound: bool = True
+    # When False, skip camp-recon-multi mint entirely (annotate-only recon).
+    recon_multi_enabled: bool = True
+    # When True, camp-recon-multi requires a hop-graph peer or shared entity
+    # (same auth user / shared egress dst) inside the window — not pure
+    # time-cooccurrence of recon net_conn. Closes entity-disjoint overlap cross.
+    recon_multi_requires_edge: bool = True
 
 
 def load_host_aliases(path: Optional[Path] = None) -> Optional[Dict[str, str]]:
@@ -173,14 +187,23 @@ def _quiet_gap_seconds(
 
 
 def _dns_apex(query: str) -> str:
-    """Parent zone used as a multi-host DNS C2 stitch key (e.g. c2.evil.test)."""
+    """Parent zone used as a multi-host DNS C2 stitch key (e.g. c2.evil.test).
+
+    Preserve mixture entity-namespace prefixes (``b|``) so forced-overlap
+    stitches cannot glue through shared lab DNS apexes like
+    ``events.data.microsoft.com``.
+    """
     q = str(query or "").strip().lower().rstrip(".")
+    ns = ""
+    if q.startswith("b|"):
+        ns = "b|"
+        q = q[2:]
     if not q or "." not in q:
-        return q
+        return f"{ns}{q}" if q else ""
     parts = [p for p in q.split(".") if p]
     if len(parts) >= 3:
-        return ".".join(parts[1:])
-    return q
+        return ns + ".".join(parts[1:])
+    return ns + q
 
 
 def _hop_reachable(edges: Sequence[Tuple[str, str]]) -> Set[str]:
@@ -619,21 +642,119 @@ class Correlator:
                     stages.insert(0, {"name": "recon_fanout", "hosts": sorted(overlap)})
                     clusters[i] = (cid, hosts, stages, t0, t1)
 
-        # Fleet-wide recon (every host noisy) is ambient, not a campaign — emitting
-        # camp-recon-multi on APT29/Caldera inflated multi-host counts and Q unions.
+        # Multi-host recon mint.
+        # Legacy (recon_multi_time_bound=False): one fleet-wide union with
+        # (None,None) — always merge-eligible via _ranges_overlap. That path
+        # cross-glues time-disjoint OTRF stitches (TETC mixture cost).
+        # Default: stamp timed net_conn evidence per recon host and emit one
+        # camp-recon-multi per window-connected component. When
+        # recon_multi_requires_edge, further partition by hop/entity edges so
+        # entity-disjoint campaigns cannot glue on recon fanout alone.
         if (
-            len(recon_hosts) >= self.config.min_hosts
+            self.config.recon_multi_enabled
+            and len(recon_hosts) >= self.config.min_hosts
             and len(recon_hosts) < fanout_bar
         ):
-            clusters.append(
-                (
-                    "camp-recon-multi",
-                    set(recon_hosts),
-                    [{"name": "recon_fanout", "hosts": sorted(recon_hosts)}],
-                    None,
-                    None,
+            if not self.config.recon_multi_time_bound:
+                clusters.append(
+                    (
+                        "camp-recon-multi",
+                        set(recon_hosts),
+                        [{"name": "recon_fanout", "hosts": sorted(recon_hosts)}],
+                        None,
+                        None,
+                    )
                 )
-            )
+            else:
+                recon_timed: List[Tuple[datetime, str]] = []
+                # Entity edges among recon hosts: auth hops + shared egress dst.
+                recon_edges: List[Tuple[str, str]] = []
+                for _user, edges in user_hops.items():
+                    for a, b in edges:
+                        if a in recon_hosts and b in recon_hosts:
+                            recon_edges.append((a, b))
+                egress_hosts: Dict[str, Set[str]] = defaultdict(set)
+                for ev in events:
+                    hid = str(ev.get("host_id") or "")
+                    if hid not in recon_hosts:
+                        continue
+                    if ev.get("payload_type") != "net_conn":
+                        continue
+                    payload = ev.get("payload", {}) or {}
+                    dst = str(payload.get("dst_ip", "") or "")
+                    if not dst or is_ambient_dst(dst):
+                        continue
+                    ts = _event_ts(ev)
+                    if ts is None:
+                        continue
+                    recon_timed.append((ts, hid))
+                    if payload.get("egress"):
+                        egress_hosts[dst].add(hid)
+                for _dst, hs in egress_hosts.items():
+                    if len(hs) < 2:
+                        continue
+                    ordered = sorted(hs)
+                    for i, a in enumerate(ordered):
+                        for b in ordered[i + 1 :]:
+                            recon_edges.append((a, b))
+                # Same-user auth among recon hosts (skip weak ambient accounts
+                # with no hop topology — same rule as lateral mint).
+                for user, timed in user_timed.items():
+                    edges = user_hops.get(user) or []
+                    _weak = user.endswith("$") or user.upper() in {
+                        "SYSTEM",
+                        "LOCAL SERVICE",
+                        "NETWORK SERVICE",
+                        "ANONYMOUS LOGON",
+                    } or user.startswith("b|") and user[2:].upper() in {
+                        "SYSTEM",
+                        "LOCAL SERVICE",
+                        "NETWORK SERVICE",
+                        "ANONYMOUS LOGON",
+                    } or (user.startswith("b|") and user.endswith("$"))
+                    if _weak and not edges:
+                        continue
+                    hs = {h for _, h in timed if h in recon_hosts}
+                    if len(hs) < 2:
+                        continue
+                    ordered = sorted(hs)
+                    for i, a in enumerate(ordered):
+                        for b in ordered[i + 1 :]:
+                            recon_edges.append((a, b))
+
+                for group in _connected_host_components(recon_timed, window):
+                    hosts = {h for _, h in group}
+                    if len(hosts) < self.config.min_hosts:
+                        continue
+                    if len(hosts) >= fanout_bar:
+                        continue
+                    host_parts: List[Set[str]]
+                    if self.config.recon_multi_requires_edge:
+                        host_parts = [
+                            comp
+                            for comp in _hop_components_within(recon_edges, hosts)
+                            if len(comp) >= self.config.min_hosts
+                        ]
+                    else:
+                        host_parts = [hosts]
+                    times = [t for t, _ in group]
+                    for part_hosts in host_parts:
+                        if len(part_hosts) >= fanout_bar:
+                            continue
+                        clusters.append(
+                            (
+                                "camp-recon-multi",
+                                set(part_hosts),
+                                [
+                                    {
+                                        "name": "recon_fanout",
+                                        "hosts": sorted(part_hosts),
+                                    }
+                                ],
+                                min(times),
+                                max(times),
+                            )
+                        )
 
         def _host_in_stages(
             stages: Sequence[Mapping[str, Any]], host: str, names: Set[str]
@@ -741,10 +862,10 @@ class Correlator:
             # co-occurrence alone (helpdesk hitchhiking). Allow only when the
             # pivot host is an asymmetric egress handoff: one side's
             # micro_exfil/dns on h, the other side's lateral on h (and not both
-            # laterals on h).
+            # laterals on h). Ablation: anti_jumpbox_enabled=False skips this.
             a_is_lat = any(str(st.get("name", "")) == "lateral_auth" for st in stages_a)
             b_is_lat = any(str(st.get("name", "")) == "lateral_auth" for st in stages_b)
-            if a_is_lat and b_is_lat:
+            if self.config.anti_jumpbox_enabled and a_is_lat and b_is_lat:
                 handoff = (a_ex and b_lat and not a_lat) or (
                     b_ex and a_lat and not b_lat
                 )
