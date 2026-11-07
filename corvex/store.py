@@ -1,8 +1,16 @@
-"""CampaignStore — JSONL per run, single writer, schema_version."""
+"""CampaignStore — single-writer campaign persistence.
+
+Backends:
+  - ``.sqlite`` / ``.db`` → SQLite WAL (O(1) upsert; no full-file rewrite)
+  - otherwise → legacy JSONL rewrite (compatibility)
+
+Schema version is stored in both backends.
+"""
 
 from __future__ import annotations
 
 import json
+import sqlite3
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -33,15 +41,56 @@ class Campaign:
         )
 
 
+def _is_sqlite_path(path: Path) -> bool:
+    return path.suffix.lower() in {".sqlite", ".db", ".sqlite3"}
+
+
 class CampaignStore:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._campaigns: Dict[str, Campaign] = {}
-        if self.path.exists():
-            self._load()
+        self._backend = "sqlite" if _is_sqlite_path(self.path) else "jsonl"
+        self._conn: Optional[sqlite3.Connection] = None
+        if self._backend == "sqlite":
+            self._init_sqlite()
+            self._load_sqlite()
+        elif self.path.exists():
+            self._load_jsonl()
 
-    def _load(self) -> None:
+    def _init_sqlite(self) -> None:
+        self._conn = sqlite3.connect(self.path, timeout=30.0)
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA synchronous=NORMAL")
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS meta (
+              k TEXT PRIMARY KEY,
+              v TEXT NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS campaigns (
+              campaign_id TEXT PRIMARY KEY,
+              payload TEXT NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            "INSERT OR REPLACE INTO meta(k, v) VALUES ('schema_version', ?)",
+            (str(SCHEMA_VERSION),),
+        )
+        self._conn.commit()
+
+    def _load_sqlite(self) -> None:
+        assert self._conn is not None
+        for (payload,) in self._conn.execute("SELECT payload FROM campaigns"):
+            c = Campaign.from_dict(json.loads(payload))
+            self._campaigns[c.campaign_id] = c
+
+    def _load_jsonl(self) -> None:
         for line in self.path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
@@ -53,9 +102,17 @@ class CampaignStore:
 
     def upsert(self, campaign: Campaign) -> None:
         self._campaigns[campaign.campaign_id] = campaign
-        self._rewrite()
+        if self._backend == "sqlite":
+            assert self._conn is not None
+            self._conn.execute(
+                "INSERT OR REPLACE INTO campaigns(campaign_id, payload) VALUES (?, ?)",
+                (campaign.campaign_id, json.dumps(campaign.to_dict(), separators=(",", ":"))),
+            )
+            self._conn.commit()
+        else:
+            self._rewrite_jsonl()
 
-    def _rewrite(self) -> None:
+    def _rewrite_jsonl(self) -> None:
         lines = [
             json.dumps({"type": "meta", "schema_version": SCHEMA_VERSION}, separators=(",", ":"))
         ]
@@ -70,3 +127,14 @@ class CampaignStore:
 
     def get(self, campaign_id: str) -> Optional[Campaign]:
         return self._campaigns.get(campaign_id)
+
+    def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
+    def __del__(self) -> None:  # pragma: no cover
+        try:
+            self.close()
+        except Exception:
+            pass
