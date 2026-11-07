@@ -1,0 +1,29 @@
+{
+  "frozen_utc": "2026-11-06T11:50:44Z",
+  "rule": "Do not change CorrelatorConfig or adapter allowlist using these captures. Score once; report regardless.",
+  "ids": [
+    "otrf-apt29-day1",
+    "otrf-apt29-day2",
+    "otrf-caldera-apt3-day1",
+    "otrf-empire-apt3",
+    "otrf-empire-dcom-shellwindows",
+    "otrf-empire-dcsync",
+    "otrf-empire-dll-inject",
+    "otrf-empire-find-localadmin",
+    "otrf-empire-launcher-vbs",
+    "otrf-empire-mimikatz-backupkeys-dcerpc-smb-lsarpc",
+    "otrf-empire-mimikatz-extract-keys",
+    "otrf-empire-mimikatz-logonpasswords",
+    "otrf-goldensaml-windows",
+    "otrf-log4shell-security",
+    "otrf-log4shell-sysmon",
+    "otrf-lsass-metasploit-comsvcs",
+    "otrf-lsass-metasploit-dumpert",
+    "otrf-lsass-metasploit-logonpasswords",
+    "otrf-lsass-metasploit-nanodump",
+    "otrf-lsass-metasploit-out-minidump",
+    "otrf-lsass-metasploit-procdump",
+    "otrf-lsass-metasploit-sharpdump"
+  ],
+  "n": 22
+}
