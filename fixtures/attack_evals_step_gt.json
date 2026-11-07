@@ -1,0 +1,26 @@
+{
+  "honesty": "Author-curated procedure anchors from public Mordor/OTRF + ATT&CK Evals host inventories. Not official MITRE step JSON. Timestamps omitted intentionally so loose alignment is host+technique/family; strict technique matches only when stages carry technique_id.",
+  "source": "Public APT29 day1 / Caldera APT3 host roles (OTRF Security-Datasets)",
+  "campaigns": [
+    {
+      "campaign_id": "apt29-day1",
+      "steps": [
+        {"step_id": "initial-access", "host_id": "scranton", "technique_id": "T1566", "procedure": "execution", "ts_utc": "", "is_pivot": false},
+        {"step_id": "cred-access", "host_id": "scranton", "technique_id": "T1003", "procedure": "credential", "ts_utc": "", "is_pivot": true},
+        {"step_id": "lateral-nashua", "host_id": "nashua", "technique_id": "T1021", "procedure": "lateral", "ts_utc": "", "is_pivot": true},
+        {"step_id": "lateral-utica", "host_id": "utica", "technique_id": "T1021", "procedure": "lateral", "ts_utc": "", "is_pivot": false},
+        {"step_id": "c2-newyork", "host_id": "newyork", "technique_id": "T1071", "procedure": "dns", "ts_utc": "", "is_pivot": false}
+      ]
+    },
+    {
+      "campaign_id": "caldera-apt3-day1",
+      "steps": [
+        {"step_id": "beachhead", "host_id": "hr001", "technique_id": "T1059", "procedure": "execution", "ts_utc": "", "is_pivot": false},
+        {"step_id": "lateral-it", "host_id": "it001", "technique_id": "T1021", "procedure": "lateral", "ts_utc": "", "is_pivot": true},
+        {"step_id": "dc-touch", "host_id": "hfdc01", "technique_id": "T1003", "procedure": "credential", "ts_utc": "", "is_pivot": true},
+        {"step_id": "file-server", "host_id": "file001", "technique_id": "T1021", "procedure": "lateral", "ts_utc": "", "is_pivot": false},
+        {"step_id": "acct", "host_id": "acct001", "technique_id": "T1078", "procedure": "auth", "ts_utc": "", "is_pivot": false}
+      ]
+    }
+  ]
+}
