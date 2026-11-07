@@ -38,6 +38,9 @@ def is_ambient_dst(dst: str) -> bool:
 
 
 def looks_like_ip(s: str) -> bool:
+    low = (s or "").strip().lower()
+    if low.startswith("::ffff:") or low.startswith("0:0:0:0:0:ffff:"):
+        return True
     parts = s.split(".")
     if len(parts) == 4 and all(p.isdigit() for p in parts):
         return True
