@@ -182,12 +182,18 @@ def _correlate(
     enrollment: Enrollment,
     *,
     mode: str,
+    config: CorrelatorConfig | None = None,
 ) -> Dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     store = CampaignStore(run_dir / "campaigns.jsonl")
     audit = AuditLog(run_dir / "audit.jsonl")
     if mode == "correlator":
-        corr = Correlator(store, audit, config=CorrelatorConfig(), enrollment=enrollment)
+        corr = Correlator(
+            store,
+            audit,
+            config=config if config is not None else CorrelatorConfig(),
+            enrollment=enrollment,
+        )
         corr.ingest(list(events))
         camps = [c.to_dict() for c in store.all()]
     elif mode == "detector_only":
